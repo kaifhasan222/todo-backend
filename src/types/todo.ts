@@ -7,5 +7,6 @@ export interface Todo {
   user_id: number;
   due_date: Date | null;
   priority: TodoPriority;
+  tags: string[];
   created_at: Date;
 }

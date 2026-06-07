@@ -7,6 +7,8 @@ import { prisma } from "../config/prisma";
 
 
 const VALID_PRIORITIES: TodoPriority[] = ["low", "medium", "high"];
+const DEFAULT_TODO_LIMIT = 8;
+const MAX_TODO_LIMIT = 50;
 
 const isValidId = (id: number): boolean => Number.isInteger(id) && id > 0;
 
@@ -14,6 +16,43 @@ const isValidTitle = (title: unknown): title is string =>
   typeof title === "string" && title.trim().length > 0;
 const isValidPriority = (value: unknown): value is TodoPriority =>
   typeof value === "string" && VALID_PRIORITIES.includes(value as TodoPriority);
+
+const parseTags = (value: unknown): string[] | undefined => {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const tags = value
+    .map((tag) => (typeof tag === "string" ? tag.trim() : ""))
+    .filter((tag) => tag.length > 0);
+
+  return Array.from(new Set(tags));
+};
+
+type TodoSummary = {
+  total: number;
+  active: number;
+  completed: number;
+  overdue: number;
+  completionRate: number;
+};
+
+type TodoPagination = {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+};
+
+type TodoListResponse = {
+  items: Todo[];
+  pagination: TodoPagination;
+  summary: TodoSummary;
+};
 
 type TodoSortOption =
   | "newest"
@@ -81,6 +120,55 @@ const parseDueDate = (
 
   return date;
 };
+
+const parsePositiveInteger = (
+  value: unknown,
+  fallback: number,
+  max?: number,
+): number => {
+  if (typeof value !== "string") {
+    return fallback;
+  }
+
+  const parsed = Number.parseInt(value, 10);
+
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    return fallback;
+  }
+
+  if (typeof max === "number") {
+    return Math.min(parsed, max);
+  }
+
+  return parsed;
+};
+
+const isTodoOverdue = (todo: Pick<Todo, "completed" | "due_date">): boolean => {
+  if (todo.completed || !todo.due_date) {
+    return false;
+  }
+
+  const endOfDueDay = new Date(todo.due_date);
+  endOfDueDay.setHours(23, 59, 59, 999);
+
+  return endOfDueDay.getTime() < Date.now();
+};
+
+const getTodoSummary = (
+  todos: Array<Pick<Todo, "completed" | "due_date">>,
+): TodoSummary => {
+  const completed = todos.filter((todo) => todo.completed).length;
+  const overdue = todos.filter((todo) => isTodoOverdue(todo)).length;
+  const total = todos.length;
+
+  return {
+    total,
+    active: total - completed,
+    completed,
+    overdue,
+    completionRate: total === 0 ? 0 : Math.round((completed / total) * 100),
+  };
+};
 const todoSelect = {
   id: true,
   title: true,
@@ -88,6 +176,7 @@ const todoSelect = {
   user_id: true,
   due_date: true,
   priority: true,
+  tags: true,
   created_at: true,
 } as const;
 const findTodoById = async (
@@ -107,22 +196,58 @@ const findTodoById = async (
   return {
     ...result,
     priority: result.priority as TodoPriority,
+    tags: result.tags,
   };
 };
-export const getTodos = async (req: AuthRequest, res: Response): Promise<void> => {
+export const getTodos = async (
+  req: AuthRequest,
+  res: Response<TodoListResponse | { message: string }>,
+): Promise<void> => {
   const userId = req.user?.id;
   if(!userId){
     res.status(401).json({ message: "Unauthorized" });
     return;
   }
-  // const result  = await pool.query<Todo>("SELECT id, title, completed FROM todos WHERE user_id  = $1 ORDER BY id DESC", [userId],);
-  // res.json(result.rows);
-  const todos = await prisma.todos.findMany({
-    where: getTodoWhereClause(userId, req.query),
-    orderBy: getTodoOrderBy(req.query.sort),
-    select: todoSelect
+  const where = getTodoWhereClause(userId, req.query);
+  const page = parsePositiveInteger(req.query.page, 1);
+  const limit = parsePositiveInteger(req.query.limit, DEFAULT_TODO_LIMIT, MAX_TODO_LIMIT);
+  const skip = (page - 1) * limit;
+
+  const [total, summaryTodos, items] = await Promise.all([
+    prisma.todos.count({ where }),
+    prisma.todos.findMany({
+      where,
+      select: {
+        completed: true,
+        due_date: true,
+      },
+    }),
+    prisma.todos.findMany({
+      where,
+      orderBy: getTodoOrderBy(req.query.sort),
+      skip,
+      take: limit,
+      select: todoSelect,
+    }),
+  ]);
+  const normalizedItems: Todo[] = items.map((item) => ({
+    ...item,
+    priority: item.priority as TodoPriority,
+    tags: item.tags,
+  }));
+
+  const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
+
+  res.json({
+    items: normalizedItems,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages,
+    },
+    summary: getTodoSummary(summaryTodos),
   });
-  res.json(todos);
 };
 
 export const getTodoById = async (req: AuthRequest, res: Response): Promise<void> => {
@@ -148,7 +273,7 @@ export const getTodoById = async (req: AuthRequest, res: Response): Promise<void
 };
 
 export const createTodo = async (req: AuthRequest, res: Response): Promise<void> => {
-  const { title, due_date, priority } = req.body;
+  const { title, due_date, priority, tags } = req.body;
   const userId = req.user?.id;
 
   if(!userId){
@@ -165,9 +290,15 @@ export const createTodo = async (req: AuthRequest, res: Response): Promise<void>
     res.status(400).json({ message: "Invalid due date" });
     return;
   }
-  const normalizedPriority = priority !== undefined ? "medium" : String(priority).trim().toLowerCase();
+  const normalizedPriority =
+    priority === undefined ? undefined : String(priority).trim().toLowerCase();
   if(priority !== undefined && !isValidPriority(normalizedPriority)){
     res.status(400).json({ message: "Invalid priority value" });
+    return;
+  }
+  const parsedTags = parseTags(tags);
+  if (tags !== undefined && parsedTags === undefined) {
+    res.status(400).json({ message: "Tags must be an array of strings" });
     return;
   }
   // const newTodo: Todo = {
@@ -187,7 +318,8 @@ export const createTodo = async (req: AuthRequest, res: Response): Promise<void>
       completed: false,
       user_id: userId,
       due_date: parsedDueDate === undefined ? null : parsedDueDate,
-      priority: priority !== undefined ? normalizedPriority as TodoPriority : "medium" 
+      priority: normalizedPriority === undefined ? "medium" : (normalizedPriority as TodoPriority),
+      tags: parsedTags ?? [],
     },
     select: todoSelect
   });
@@ -196,7 +328,7 @@ export const createTodo = async (req: AuthRequest, res: Response): Promise<void>
 
 export const updateTodo = async (req: AuthRequest, res: Response): Promise<void> => {
   const id = Number(req.params.id);
-  const { title, completed, due_date, priority } = req.body;
+  const { title, completed, due_date, priority, tags } = req.body;
   const userId = req.user?.id;
   if(!userId){
     res.status(401).json({ message: "Unauthorized" });
@@ -230,6 +362,11 @@ export const updateTodo = async (req: AuthRequest, res: Response): Promise<void>
     });
     return;
   }
+  const parsedTags = parseTags(tags);
+  if (tags !== undefined && parsedTags === undefined) {
+    res.status(400).json({ message: "Tags must be an array of strings" });
+    return;
+  }
 
   const todo = await findTodoById(id, userId);
 
@@ -254,7 +391,8 @@ export const updateTodo = async (req: AuthRequest, res: Response): Promise<void>
       title: updatedTitle,
       completed: updatedCompleted,
       due_date: parsedDueDate === undefined ? todo.due_date : parsedDueDate,
-      priority: normalizedPriority === undefined ? todo.priority : normalizedPriority as TodoPriority
+      priority: normalizedPriority === undefined ? todo.priority : normalizedPriority as TodoPriority,
+      tags: parsedTags === undefined ? todo.tags : parsedTags,
     }
   });
   if(result.count === 0){
