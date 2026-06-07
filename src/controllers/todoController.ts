@@ -1,7 +1,5 @@
 import { Request, Response } from "express";
-import { todos } from "../data/todoData";
 import { Todo, TodoPriority } from "../types/todo";
-import { pool } from "../config/db";
 import { AuthRequest } from "../middlewares/authMiddleware";
 import { prisma } from "../config/prisma";
 
@@ -60,7 +58,9 @@ type TodoSortOption =
   | "title_asc"
   | "title_desc"
   | "completed_first"
-  | "pending_first";
+  | "pending_first"
+  | "due_date"
+  | "priority";
 
 const getTodoOrderBy = (sort: unknown) => {
   const sortValue =
@@ -77,6 +77,10 @@ const getTodoOrderBy = (sort: unknown) => {
       return [{ completed: "desc" as const }, { created_at: "desc" as const }];
     case "pending_first":
       return [{ completed: "asc" as const }, { created_at: "desc" as const }];
+    case "due_date":
+      return [{ due_date: "asc" as const }, { created_at: "desc" as const }];
+    case "priority":
+      return [{ priority: "desc" as const }, { created_at: "desc" as const }];
     case "newest":
     default:
       return [{ created_at: "desc" as const }, { id: "desc" as const }];
@@ -88,6 +92,11 @@ const getTodoWhereClause = (userId: number, query: Request["query"]) => {
     typeof query.search === "string" ? query.search.trim() : "";
   const status =
     typeof query.status === "string" ? query.status.trim() : "all";
+  const priority =
+    typeof query.priority === "string"
+      ? query.priority.trim().toLowerCase()
+      : "";
+  const tag = typeof query.tag === "string" ? query.tag.trim() : "";
 
   return {
     user_id: userId,
@@ -104,6 +113,8 @@ const getTodoWhereClause = (userId: number, query: Request["query"]) => {
       : status === "active"
         ? { completed: false }
         : {}),
+    ...(isValidPriority(priority) ? { priority } : {}),
+    ...(tag ? { tags: { has: tag } } : {}),
   };
 };
 

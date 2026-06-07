@@ -2,9 +2,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { Request, Response } from "express";
 
-import { users } from "../data/userData";
 import { PublicUser, User } from "../types/user";
-import { pool } from "../config/db";
 import {prisma} from "../config/prisma"
 
 const getJwtSecret = (): string => {
@@ -17,10 +15,12 @@ const getJwtSecret = (): string => {
   return secret;
 };
 
+const isProduction = process.env.NODE_ENV === "production";
+
 const authCookieOptions = {
   httpOnly: true,
-  secure: false,
-  sameSite: "lax" as const,
+  secure: isProduction,
+  sameSite: isProduction ? "none" as const : "lax" as const,
   maxAge: 7 * 24 * 60 * 60 * 1000,
 };
 

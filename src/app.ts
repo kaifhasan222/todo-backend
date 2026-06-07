@@ -9,9 +9,12 @@ import todoRoutes from "./routes/todoRoutes";
 const app = express();
  dotenv.config();
 
+const CLIENT_URL = process.env.CLIENT_URL ?? "http://localhost:8333";
+const PORT = Number(process.env.PORT) || 5000;
+
 app.use(express.json());
 app.use(cors({
-  origin:"http://localhost:8333",
+  origin: CLIENT_URL,
   credentials:true,
 }));
 app.use(cookieParser())
@@ -21,10 +24,12 @@ app.use(cookieParser())
 app.get("/", (req: Request, res: Response) => {
   res.send("Todo Backend Running....");
 });
+app.get("/health", (_req: Request, res: Response) => {
+  res.json({ status: "ok" });
+});
 app.use("/api/auth", authRoutes);
 app.use("/api/todos", todoRoutes);
 
-const PORT = 5000;
 app.listen(PORT, () => {
   console.log(`Server is running on ${PORT}`);
 });
