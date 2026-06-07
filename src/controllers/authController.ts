@@ -4,6 +4,8 @@ import { Request, Response } from "express";
 
 import { users } from "../data/userData";
 import { PublicUser, User } from "../types/user";
+import { pool } from "../config/db";
+import {prisma} from "../config/prisma"
 
 const getJwtSecret = (): string => {
   const secret = process.env.JWT_SECRET;
@@ -106,8 +108,18 @@ const validatePassword = (password: unknown): string => {
   return "";
 };
 
-const findUserByEmail = (email: string): User | undefined =>
-  users.find((user) => user.email === email.toLowerCase());
+const findUserByEmail = async (email: string): Promise<User | undefined> => {
+  // const result = await pool.query<User>("SELECT id, name,email, password FROM users WHERE email  = $1",[email.toLowerCase()],);
+  // return result.rows[0];
+  const result = await prisma.users.findUnique({
+    where: {
+      email: email.toLowerCase(),
+    },
+  })
+  return result || undefined;
+};
+
+
 
 export const register= async(req:Request,res:Response)=>{
     const {name,email,password} = req.body;
@@ -124,7 +136,7 @@ export const register= async(req:Request,res:Response)=>{
 
     const normalizedEmail = email.trim().toLowerCase();
     const normalizedName = name.trim();
-    const existingUser = findUserByEmail(normalizedEmail);
+    const existingUser =  await findUserByEmail(normalizedEmail);
 
     if(existingUser){
         return res.status(400).json({
@@ -134,14 +146,23 @@ export const register= async(req:Request,res:Response)=>{
 
     const hashPassword = await bcrypt.hash(password,10);
 
-    const user:User = {
-        id:Date.now(),
+  //   const user:User = {
+  //       id:Date.now(),
+  //       name:normalizedName,
+  //       email:normalizedEmail,
+  //       password:hashPassword
+  // }
+  // users.push(user);
+  // const insertResult = await pool.query<User>(`INSERT INTO users (name, email,password) VALUES ($1, $2, $3) RETURNING id, name, email, password`,[normalizedName, normalizedEmail, hashPassword],);
+  // const user = insertResult.rows[0];
+  const user = await prisma.users.create({
+    data:{
         name:normalizedName,
         email:normalizedEmail,
         password:hashPassword
     }
+  }); 
 
-    users.push(user);
 
     const publicUser = sanitizeUser(user);
     const token = issueToken(publicUser);
@@ -165,7 +186,7 @@ export const login = async (req:Request,res:Response)=>{
         });
     }
 
-    const validUser = findUserByEmail(email.trim().toLowerCase());
+    const validUser = await findUserByEmail(email.trim().toLowerCase());
 
     if(!validUser){
         return res.status(404).json({
@@ -198,7 +219,7 @@ export const login = async (req:Request,res:Response)=>{
     })
 };
 
-export const me = (req: Request, res: Response): void => {
+export const me = async (req: Request, res: Response): Promise<void> => {
     const token = req.cookies.token as string | undefined;
 
     if (!token) {
@@ -215,7 +236,16 @@ export const me = (req: Request, res: Response): void => {
             email: string;
         };
 
-        const validUser = users.find((user) => user.id === decoded.id && user.email === decoded.email);
+        // const validUser = users.find((user) => user.id === decoded.id && user.email === decoded.email);
+
+      // const result = await pool.query<User>("SELECT id, name, email, password FROM users WHERE id  = $1 AND email = $2", [decoded.id, decoded.email],);
+      // const validUser = result.rows[0];
+      const validUser = await prisma.users.findFirst({
+        where: {
+            id: decoded.id,
+            email: decoded.email
+        }
+      });
 
         if (!validUser) {
             res.status(401).json({
