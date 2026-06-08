@@ -39,6 +39,7 @@ export const sanitizeUser = (user: User): PublicUser => ({
   id: user.id,
   name: user.name,
   email: user.email,
+  role:user.role
 });
 
 const accessTokenExpiresIn =
@@ -49,7 +50,7 @@ const refreshTokenExpiresIn =
 
 export const issueAccessToken = (user: PublicUser): string =>
   jwt.sign(
-    { id: user.id, email: user.email },
+    { id: user.id, email: user.email,role:user.role },
     getAccessTokenSecret(),
     { expiresIn: accessTokenExpiresIn },
   );
@@ -59,7 +60,7 @@ export const issueRefreshToken = (
   sessionId: string,
 ): string =>
   jwt.sign(
-    { id: user.id, email: user.email, sessionId },
+    { id: user.id, email: user.email,role:user.role, sessionId },
     getRefreshTokenSecret(),
     { expiresIn: refreshTokenExpiresIn },
   );
@@ -79,6 +80,8 @@ export const setRefreshTokenCookie = (res:Response,token:string):void=>{
 export const clearRefreshTokenCookie = (res:Response):void=>{
   res.clearCookie("refreshToken", refreshCookieOptions)
 }
+
+
 // export const setAuthCookie = (res: Response, token: string): void => {
 //   res.cookie("token", token, authCookieOptions);
 // };

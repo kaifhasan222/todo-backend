@@ -5,6 +5,7 @@ import cookieParser from "cookie-parser";
 
 import authRoutes from "./routes/authRoutes";
 import todoRoutes from "./routes/todoRoutes";
+import adminRoutes from "./routes/adminRoutes"
 
 const app = express();
  dotenv.config();
@@ -29,6 +30,7 @@ app.get("/health", (_req: Request, res: Response) => {
 });
 app.use("/api/auth", authRoutes);
 app.use("/api/todos", todoRoutes);
+app.use("/api/admin",adminRoutes)
 
 app.listen(PORT, () => {
   console.log(`Server is running on ${PORT}`);

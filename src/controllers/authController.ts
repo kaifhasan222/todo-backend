@@ -83,7 +83,8 @@ export const register= async(req:Request,res:Response)=>{
     data:{
         name:normalizedName,
         email:normalizedEmail,
-        password:hashPassword
+        password:hashPassword,
+        role:"USER"
     }
   }); 
 
