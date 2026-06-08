@@ -1,6 +1,6 @@
 import jwt, { SignOptions } from "jsonwebtoken";
 import { Response } from "express";
-import { createHash } from "crypto";
+import { createHash,randomBytes } from "crypto";
 
 import { PublicUser, User } from "../types/user";
 import { RefreshTokenPayload, AuthTokenPayload } from "../types/auth";
@@ -39,9 +39,31 @@ export const sanitizeUser = (user: User): PublicUser => ({
   id: user.id,
   name: user.name,
   email: user.email,
-  role:user.role
+  role:user.role,
+  is_email_verified: user.is_email_verified,
+  email_verified_at: user.email_verified_at ?? null,
 });
 
+export const generateVerificationToken = (): string =>
+  randomBytes(32).toString("hex");
+
+export const getEmailVerificationExpiryDate = (): Date => {
+  const expiresInMs = 1000 * 60 * 60 * 24; // 24 hours
+  return new Date(Date.now() + expiresInMs);
+};
+
+export const buildEmailVerificationUrl = (token: string, email?: string): string => {
+  const clientUrl = process.env.CLIENT_URL ?? "http://localhost:8333";
+  const verificationUrl = new URL("/verify-email", clientUrl);
+
+  verificationUrl.searchParams.set("token", token);
+
+  if (email) {
+    verificationUrl.searchParams.set("email", email);
+  }
+
+  return verificationUrl.toString();
+};
 const accessTokenExpiresIn =
   (process.env.ACCESS_TOKEN_EXPIRES_IN ?? "15m") as SignOptions["expiresIn"];
 

@@ -6,6 +6,8 @@ export interface User{
     email:string,
     password:string;
     role:UserRole;
+    is_email_verified: boolean;
+    email_verified_at?: Date | null;
 
 }
 

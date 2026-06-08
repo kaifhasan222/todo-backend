@@ -7,6 +7,8 @@ import { AuthRequest } from "../types/auth";
 import { prisma } from "../config/prisma";
 import {
   clearRefreshTokenCookie,
+  generateVerificationToken,
+  getEmailVerificationExpiryDate,
   getRefreshExpiryDate,
   hashToken,
   issueAccessToken,
@@ -18,6 +20,8 @@ import {
   validatePassword,
   verifyRefreshToken,
 } from "../utils/auth";
+import { Role } from "../generated/prisma/enums";
+import { sendVerificationEmail } from "../utils/mailer";
 
 const findUserByEmail = async (email: string): Promise<User | undefined> => {
   // const result = await pool.query<User>("SELECT id, name,email, password FROM users WHERE email  = $1",[email.toLowerCase()],);
@@ -28,6 +32,24 @@ const findUserByEmail = async (email: string): Promise<User | undefined> => {
     },
   })
   return result || undefined;
+};
+
+const createEmailVerificationToken = async (userId: number, email: string) => {
+  await prisma.email_verification_tokens.deleteMany({
+    where: { user_id: userId },
+  });
+
+  const rawToken = generateVerificationToken();
+
+  await prisma.email_verification_tokens.create({
+    data: {
+      user_id: userId,
+      token_hash: hashToken(rawToken),
+      expires_at: getEmailVerificationExpiryDate(),
+    },
+  });
+
+  await sendVerificationEmail(email, rawToken);
 };
 
 const createSessionAndTokens = async (user:PublicUser)=>{
@@ -63,9 +85,16 @@ export const register= async(req:Request,res:Response)=>{
     const existingUser =  await findUserByEmail(normalizedEmail);
 
     if(existingUser){
+
+      if(!existingUser.is_email_verified){
+        await createEmailVerificationToken(existingUser.id,existingUser.email);
+        return res.status(200).json({
+          message:"Account already exists but email not verified. A new verification email has been sent."
+        });
+      }
         return res.status(400).json({
             message:"User already exists"
-        })
+        });
     }
 
     const hashPassword = await bcrypt.hash(password,10);
@@ -84,23 +113,27 @@ export const register= async(req:Request,res:Response)=>{
         name:normalizedName,
         email:normalizedEmail,
         password:hashPassword,
-        role:"USER"
+        role:Role.USER,
+        is_email_verified:false,
     }
   }); 
+  await createEmailVerificationToken(user.id, user.email);
+  return res.status(201).json({
+    message:"User registered successfully. Please check your email to verify your account."
+  });
 
+    // const publicUser = sanitizeUser(user);
+    // const {accessToken, refreshToken} =await createSessionAndTokens(publicUser)
+    // // const token = issueToken(publicUser);
+    // // setAuthCookie(res, token);
 
-    const publicUser = sanitizeUser(user);
-    const {accessToken, refreshToken} =await createSessionAndTokens(publicUser)
-    // const token = issueToken(publicUser);
-    // setAuthCookie(res, token);
+    // setRefreshTokenCookie(res,refreshToken)
 
-    setRefreshTokenCookie(res,refreshToken)
-
-    res.status(201).json({
-        message:"user Registered",
-        user: publicUser,
-        accessToken
-    })
+    // res.status(201).json({
+    //     message:"user Registered",
+    //     user: publicUser,
+    //     accessToken
+    // })
 };
 
 export const login = async (req:Request,res:Response)=>{
@@ -130,6 +163,13 @@ export const login = async (req:Request,res:Response)=>{
         
     }
 
+    if(!validUser.is_email_verified){
+      return res.status(403).json({
+        message:"Please verify your email before logging in.",
+        code:"EMAIL_NOT_VERIFIED",
+      });
+    }
+
   const publicUser = sanitizeUser(validUser);
   const {accessToken,refreshToken}  = await createSessionAndTokens(publicUser)
 
@@ -144,6 +184,7 @@ export const login = async (req:Request,res:Response)=>{
         accessToken
     })
 };
+
 export const refreshAccessToken = async (req:Request,res:Response)=>{
   const refreshToken  = req.cookies.refreshToken as string|undefined;
   if(!refreshToken){
@@ -313,4 +354,96 @@ export const logout = async (req: Request, res: Response) => {
     return res.json({
       message:"Logout successful"
     })
+};
+
+
+export const verifyEmail = async (req: Request, res: Response) => {
+  const token = req.query.token;
+
+  if (typeof token !== "string" || !token.trim()) {
+    return res.status(400).json({
+      message: "Verification token is required",
+    });
+  }
+
+  const hashedToken = hashToken(token);
+
+  const verificationToken = await prisma.email_verification_tokens.findUnique({
+    where: {
+      token_hash: hashedToken,
+    },
+  });
+
+  if (!verificationToken) {
+    return res.status(400).json({
+      message: "Invalid verification token",
+      code: "INVALID_VERIFICATION_TOKEN",
+    });
+  }
+
+  if (verificationToken.expires_at < new Date()) {
+    await prisma.email_verification_tokens.delete({
+      where: { id: verificationToken.id },
+    });
+
+    return res.status(400).json({
+      message: "Verification token expired",
+      code: "VERIFICATION_TOKEN_EXPIRED",
+    });
+  }
+
+  const verifiedUser = await prisma.users.update({
+    where: { id: verificationToken.user_id },
+    data: {
+      is_email_verified: true,
+      email_verified_at: new Date(),
+    },
+  });
+
+  await prisma.email_verification_tokens.delete({
+    where: { id: verificationToken.id },
+  });
+
+  const publicUser = sanitizeUser(verifiedUser);
+  const { accessToken, refreshToken } = await createSessionAndTokens(publicUser);
+
+  setRefreshTokenCookie(res, refreshToken);
+
+  return res.json({
+    message: "Email verified successfully. You are now signed in.",
+    user: publicUser,
+    accessToken,
+  });
+};
+
+export const resendVerificationEmail = async (req: Request, res: Response) => {
+  const { email } = req.body;
+
+  const emailError = validateEmail(email);
+
+  if (emailError) {
+    return res.status(400).json({
+      message: emailError,
+    });
+  }
+
+  const user = await findUserByEmail(email.trim().toLowerCase());
+
+  if (!user) {
+    return res.status(404).json({
+      message: "User not found",
+    });
+  }
+
+  if (user.is_email_verified) {
+    return res.status(400).json({
+      message: "Email is already verified",
+    });
+  }
+
+  await createEmailVerificationToken(user.id, user.email);
+
+  return res.json({
+    message: "Verification email sent",
+  });
 };
