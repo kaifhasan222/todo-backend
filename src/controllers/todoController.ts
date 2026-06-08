@@ -1,195 +1,21 @@
 import { Request, Response } from "express";
-import { Todo, TodoPriority } from "../types/todo";
-import { AuthRequest } from "../middlewares/authMiddleware";
+import { AuthRequest } from "../types/auth";
+import { Todo, TodoListResponse, TodoPriority } from "../types/todo";
 import { prisma } from "../config/prisma";
-
-
-const VALID_PRIORITIES: TodoPriority[] = ["low", "medium", "high"];
-const DEFAULT_TODO_LIMIT = 8;
-const MAX_TODO_LIMIT = 50;
-
-const isValidId = (id: number): boolean => Number.isInteger(id) && id > 0;
-
-const isValidTitle = (title: unknown): title is string =>
-  typeof title === "string" && title.trim().length > 0;
-const isValidPriority = (value: unknown): value is TodoPriority =>
-  typeof value === "string" && VALID_PRIORITIES.includes(value as TodoPriority);
-
-const parseTags = (value: unknown): string[] | undefined => {
-  if (value === undefined) {
-    return undefined;
-  }
-
-  if (!Array.isArray(value)) {
-    return undefined;
-  }
-
-  const tags = value
-    .map((tag) => (typeof tag === "string" ? tag.trim() : ""))
-    .filter((tag) => tag.length > 0);
-
-  return Array.from(new Set(tags));
-};
-
-type TodoSummary = {
-  total: number;
-  active: number;
-  completed: number;
-  overdue: number;
-  completionRate: number;
-};
-
-type TodoPagination = {
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
-};
-
-type TodoListResponse = {
-  items: Todo[];
-  pagination: TodoPagination;
-  summary: TodoSummary;
-};
-
-type TodoSortOption =
-  | "newest"
-  | "oldest"
-  | "title_asc"
-  | "title_desc"
-  | "completed_first"
-  | "pending_first"
-  | "due_date"
-  | "priority";
-
-const getTodoOrderBy = (sort: unknown) => {
-  const sortValue =
-    typeof sort === "string" ? (sort as TodoSortOption) : "newest";
-
-  switch (sortValue) {
-    case "oldest":
-      return [{ created_at: "asc" as const }, { id: "asc" as const }];
-    case "title_asc":
-      return [{ title: "asc" as const }, { id: "asc" as const }];
-    case "title_desc":
-      return [{ title: "desc" as const }, { id: "desc" as const }];
-    case "completed_first":
-      return [{ completed: "desc" as const }, { created_at: "desc" as const }];
-    case "pending_first":
-      return [{ completed: "asc" as const }, { created_at: "desc" as const }];
-    case "due_date":
-      return [{ due_date: "asc" as const }, { created_at: "desc" as const }];
-    case "priority":
-      return [{ priority: "desc" as const }, { created_at: "desc" as const }];
-    case "newest":
-    default:
-      return [{ created_at: "desc" as const }, { id: "desc" as const }];
-  }
-};
-
-const getTodoWhereClause = (userId: number, query: Request["query"]) => {
-  const search =
-    typeof query.search === "string" ? query.search.trim() : "";
-  const status =
-    typeof query.status === "string" ? query.status.trim() : "all";
-  const priority =
-    typeof query.priority === "string"
-      ? query.priority.trim().toLowerCase()
-      : "";
-  const tag = typeof query.tag === "string" ? query.tag.trim() : "";
-
-  return {
-    user_id: userId,
-    ...(search
-      ? {
-          title: {
-            contains: search,
-            mode: "insensitive" as const,
-          },
-        }
-      : {}),
-    ...(status === "completed"
-      ? { completed: true }
-      : status === "active"
-        ? { completed: false }
-        : {}),
-    ...(isValidPriority(priority) ? { priority } : {}),
-    ...(tag ? { tags: { has: tag } } : {}),
-  };
-};
-
-
-const parseDueDate = (
-  value: unknown,
-): Date | null | undefined => {
-  if (value === undefined) return undefined;
-  if (value === null || value === "") return null;
-  if (typeof value !== "string") return undefined;
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return undefined;
-
-  return date;
-};
-
-const parsePositiveInteger = (
-  value: unknown,
-  fallback: number,
-  max?: number,
-): number => {
-  if (typeof value !== "string") {
-    return fallback;
-  }
-
-  const parsed = Number.parseInt(value, 10);
-
-  if (!Number.isInteger(parsed) || parsed < 1) {
-    return fallback;
-  }
-
-  if (typeof max === "number") {
-    return Math.min(parsed, max);
-  }
-
-  return parsed;
-};
-
-const isTodoOverdue = (todo: Pick<Todo, "completed" | "due_date">): boolean => {
-  if (todo.completed || !todo.due_date) {
-    return false;
-  }
-
-  const endOfDueDay = new Date(todo.due_date);
-  endOfDueDay.setHours(23, 59, 59, 999);
-
-  return endOfDueDay.getTime() < Date.now();
-};
-
-const getTodoSummary = (
-  todos: Array<Pick<Todo, "completed" | "due_date">>,
-): TodoSummary => {
-  const completed = todos.filter((todo) => todo.completed).length;
-  const overdue = todos.filter((todo) => isTodoOverdue(todo)).length;
-  const total = todos.length;
-
-  return {
-    total,
-    active: total - completed,
-    completed,
-    overdue,
-    completionRate: total === 0 ? 0 : Math.round((completed / total) * 100),
-  };
-};
-const todoSelect = {
-  id: true,
-  title: true,
-  completed: true,
-  user_id: true,
-  due_date: true,
-  priority: true,
-  tags: true,
-  created_at: true,
-} as const;
+import {
+  DEFAULT_TODO_LIMIT,
+  MAX_TODO_LIMIT,
+  getTodoOrderBy,
+  getTodoSummary,
+  getTodoWhereClause,
+  isValidId,
+  isValidPriority,
+  isValidTitle,
+  parseDueDate,
+  parsePositiveInteger,
+  parseTags,
+  todoSelect,
+} from "../utils/todo";
 const findTodoById = async (
   id: number,
   userId: number,

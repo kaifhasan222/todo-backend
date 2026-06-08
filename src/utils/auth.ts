@@ -1,0 +1,152 @@
+import jwt, { SignOptions } from "jsonwebtoken";
+import { Response } from "express";
+import { createHash } from "crypto";
+
+import { PublicUser, User } from "../types/user";
+import { RefreshTokenPayload, AuthTokenPayload } from "../types/auth";
+
+// export const getJwtSecret = (): string => {
+//   const secret = process.env.JWT_SECRET;
+
+//   if (!secret) {
+//     throw new Error("JWT_SECRET is missing");
+//   }
+
+//   return secret;
+// };
+
+const isProduction = process.env.NODE_ENV === "production";
+
+const refreshCookieOptions = {
+  httpOnly: true,
+  secure: isProduction,
+  sameSite: isProduction ? ("none" as const) : ("lax" as const),
+  maxAge: 7 * 24 * 60 * 60 * 1000,
+};
+
+export const getAccessTokenSecret = ():string=>{
+  const secret = process.env.JWT_ACCESS_SECRET;
+  if(!secret) throw new Error("JWT_ACCESS_SECRET is missing")
+    return secret
+}
+export const getRefreshTokenSecret = (): string => {
+  const secret = process.env.JWT_REFRESH_SECRET;
+  if (!secret) throw new Error("JWT_REFRESH_SECRET is missing");
+  return secret;
+};
+
+export const sanitizeUser = (user: User): PublicUser => ({
+  id: user.id,
+  name: user.name,
+  email: user.email,
+});
+
+const accessTokenExpiresIn =
+  (process.env.ACCESS_TOKEN_EXPIRES_IN ?? "15m") as SignOptions["expiresIn"];
+
+const refreshTokenExpiresIn =
+  (process.env.REFRESH_TOKEN_EXPIRES_IN ?? "7d") as SignOptions["expiresIn"];
+
+export const issueAccessToken = (user: PublicUser): string =>
+  jwt.sign(
+    { id: user.id, email: user.email },
+    getAccessTokenSecret(),
+    { expiresIn: accessTokenExpiresIn },
+  );
+
+export const issueRefreshToken = (
+  user: PublicUser,
+  sessionId: string,
+): string =>
+  jwt.sign(
+    { id: user.id, email: user.email, sessionId },
+    getRefreshTokenSecret(),
+    { expiresIn: refreshTokenExpiresIn },
+  );
+
+export const verifyAccessToken = (token:string):AuthTokenPayload=>
+  jwt.verify(token,getAccessTokenSecret()) as AuthTokenPayload;
+
+export const verifyRefreshToken = (token:string):RefreshTokenPayload=>
+  jwt.verify(token,getRefreshTokenSecret()) as RefreshTokenPayload;
+
+export const hashToken =(token:string):string=>
+  createHash("sha256").update(token).digest("hex");
+
+export const setRefreshTokenCookie = (res:Response,token:string):void=>{
+  res.cookie("refreshToken",token,refreshCookieOptions);
+}
+export const clearRefreshTokenCookie = (res:Response):void=>{
+  res.clearCookie("refreshToken", refreshCookieOptions)
+}
+// export const setAuthCookie = (res: Response, token: string): void => {
+//   res.cookie("token", token, authCookieOptions);
+// };
+
+// export const clearAuthCookie = (res: Response): void => {
+//   res.clearCookie("token", authCookieOptions);
+// };
+
+export const validateName = (name: unknown): string => {
+  if (typeof name !== "string" || !name.trim()) {
+    return "Name is required";
+  }
+
+  if (name.trim().length < 2) {
+    return "Name must be at least 2 characters";
+  }
+
+  if (name.trim().length > 50) {
+    return "Name must be 50 characters or less";
+  }
+
+  return "";
+};
+
+export const validateEmail = (email: unknown): string => {
+  if (typeof email !== "string" || !email.trim()) {
+    return "Email is required";
+  }
+
+  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  if (!emailPattern.test(email.trim())) {
+    return "Enter a valid email address";
+  }
+
+  return "";
+};
+
+export const validatePassword = (password: unknown): string => {
+  if (typeof password !== "string" || !password) {
+    return "Password is required";
+  }
+
+  if (password.length < 8) {
+    return "Password must be at least 8 characters";
+  }
+
+  if (!/[a-z]/.test(password)) {
+    return "Password needs a lowercase letter";
+  }
+
+  if (!/[A-Z]/.test(password)) {
+    return "Password needs an uppercase letter";
+  }
+
+  if (!/[0-9]/.test(password)) {
+    return "Password needs a number";
+  }
+
+  if (!/[^A-Za-z0-9]/.test(password)) {
+    return "Password needs a special character";
+  }
+
+  return "";
+};
+
+export const getRefreshExpiryDate = ():Date=>{
+  const expiresInMs =7*24*60*60*1000;
+  return new Date(Date.now()+expiresInMs);
+
+}

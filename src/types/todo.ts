@@ -10,3 +10,34 @@ export interface Todo {
   tags: string[];
   created_at: Date;
 }
+
+export type TodoSummary = {
+  total: number;
+  active: number;
+  completed: number;
+  overdue: number;
+  completionRate: number;
+};
+
+export type TodoPagination = {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+};
+
+export type TodoListResponse = {
+  items: Todo[];
+  pagination: TodoPagination;
+  summary: TodoSummary;
+};
+
+export type TodoSortOption =
+  | "newest"
+  | "oldest"
+  | "title_asc"
+  | "title_desc"
+  | "completed_first"
+  | "pending_first"
+  | "due_date"
+  | "priority";
