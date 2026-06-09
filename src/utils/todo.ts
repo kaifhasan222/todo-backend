@@ -64,9 +64,11 @@ export const getTodoWhereClause = (userId: number, query: Request["query"]) => {
       ? query.priority.trim().toLowerCase()
       : "";
   const tag = typeof query.tag === "string" ? query.tag.trim() : "";
+  const view = typeof query.view === "string" ? query.view.trim() : "active";
 
   return {
     user_id: userId,
+    deleted_at: view === "trash" ? { not: null } : null,
     ...(search
       ? {
           title: {
@@ -156,4 +158,5 @@ export const todoSelect = {
   priority: true,
   tags: true,
   created_at: true,
+  deleted_at: true,
 } as const;

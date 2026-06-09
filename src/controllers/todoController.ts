@@ -254,7 +254,14 @@ export const deleteTodo = async (req: AuthRequest, res: Response): Promise<void>
     return;
   }
 
-  const todo = await findTodoById(id, userId);
+  // const todo = await findTodoById(id, userId);
+  const todo  = await prisma.todos.findFirst({
+    where: {
+      id,
+      user_id: userId,
+      deleted_at: null,
+    },
+  });
 
   if (!todo) {
     res.status(404).json({ message: "Todo not found" });
@@ -263,12 +270,82 @@ export const deleteTodo = async (req: AuthRequest, res: Response): Promise<void>
 
   // todos.splice(index, 1);
   // await pool.query(`DELETE FOROM todos WHERE id  = $1 AND user_id = $2`,[id, userId],);
+    await prisma.todos.updateMany({
+      where:{
+        id,
+        user_id: userId, 
+        deleted_at: null,
+      },
+      data:{
+        deleted_at: new Date(),
+      }
+    });
 
-  await prisma.todos.deleteMany({
-    where: {
-      id: id,
-      user_id: userId
-    }
-  });
+  // await prisma.todos.deleteMany({
+  //   where: {
+  //     id: id,
+  //     user_id: userId
+  //   }
+  // });
   res.json({ message: "Todo deleted successfully" });
 };
+
+export const restoreTodo = async (req: AuthRequest, res: Response): Promise<void> => {
+
+  const id = Number(req.params.id);
+  const userId = req.user?.id;
+  
+  if(!userId){
+    res.status(401).json({ message: "Unauthorized" });
+    return;
+  }
+
+  if (!isValidId(id)) {
+    res.status(400).json({ message: "Invalid todo id" });
+    return;
+  }
+  const result = await prisma.todos.updateMany({
+    where:{
+      id,
+      user_id: userId, 
+      deleted_at: { not: null },
+    },
+    data:{
+      deleted_at: null,
+    }
+  });
+  if(result.count === 0){
+    res.status(404).json({ message: "Todo not found or not in trash" });
+    return;
+  }
+  const restoredTodo = await findTodoById(id, userId);
+  res.json(restoredTodo);
+}
+
+export const permanentlyDeleteTodo = async(req:AuthRequest, res:Response):Promise<void>=>{
+
+  const id  = Number(req.params.id);
+  const userId = req.user?.id;
+  
+  if(!userId){
+    res.status(401).json({ message: "Unauthorized" });
+    return;
+  }
+
+  if (!isValidId(id)) {
+    res.status(400).json({ message: "Invalid todo id" });
+    return;
+  }
+  const result = await prisma.todos.deleteMany({
+    where:{
+      id,
+      user_id:userId,
+      deleted_at: { not: null },
+    }
+  })
+  if(result.count === 0){
+    res.status(404).json({ message: "Todo not found or not in trash" });
+    return;
+  }
+  res.json({ message: "Todo permanently deleted successfully" });
+}

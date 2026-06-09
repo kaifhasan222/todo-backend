@@ -9,6 +9,7 @@ export interface Todo {
   priority: TodoPriority;
   tags: string[];
   created_at: Date;
+  deleted_at: Date | null;
 }
 
 export type TodoSummary = {

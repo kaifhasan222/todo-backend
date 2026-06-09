@@ -27,6 +27,7 @@ model todos {
   priority   String   @default("medium")
   tags       String[] @default([])
   created_at DateTime @default(now()) @db.Timestamp(6)
+  deleted_at DateTime?
   users      users    @relation(fields: [user_id], references: [id], onDelete: Cascade)
 }
 
