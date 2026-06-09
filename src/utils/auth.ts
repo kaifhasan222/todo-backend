@@ -1,9 +1,11 @@
 import jwt, { SignOptions } from "jsonwebtoken";
 import { Response } from "express";
-import { createHash,randomBytes } from "crypto";
+import { createHash, randomBytes, randomInt } from "crypto";
 
 import { PublicUser, User } from "../types/user";
 import { RefreshTokenPayload, AuthTokenPayload } from "../types/auth";
+
+export type OtpPurpose = "REGISTER" | "LOGIN" | "PASSWORD_RESET";
 
 // export const getJwtSecret = (): string => {
 //   const secret = process.env.JWT_SECRET;
@@ -96,6 +98,41 @@ export const verifyRefreshToken = (token:string):RefreshTokenPayload=>
 export const hashToken =(token:string):string=>
   createHash("sha256").update(token).digest("hex");
 
+const getOtpSecret = (): string => {
+  const secret = process.env.OTP_SECRET ?? process.env.JWT_ACCESS_SECRET;
+  if (!secret) throw new Error("OTP_SECRET or JWT_ACCESS_SECRET is missing");
+  return secret;
+};
+
+export const generateOtpCode = (): string =>
+  randomInt(0, 1000000).toString().padStart(6, "0");
+
+export const hashOtp = (
+  email: string,
+  purpose: OtpPurpose,
+  otp: string,
+): string =>
+  createHash("sha256")
+    .update(`${email.trim().toLowerCase()}:${purpose}:${otp}:${getOtpSecret()}`)
+    .digest("hex");
+
+export const getOtpExpiryDate = (): Date => {
+  const expiresInMs = 1000 * 60 * 10; // 10 minutes
+  return new Date(Date.now() + expiresInMs);
+};
+
+export const validateOtpFormat = (otp: unknown): string => {
+  if (typeof otp !== "string" || !otp.trim()) {
+    return "OTP is required";
+  }
+
+  if (!/^\d{6}$/.test(otp.trim())) {
+    return "Enter the 6-digit OTP";
+  }
+
+  return "";
+};
+
 export const setRefreshTokenCookie = (res:Response,token:string):void=>{
   res.cookie("refreshToken",token,refreshCookieOptions);
 }
@@ -174,4 +211,20 @@ export const getRefreshExpiryDate = ():Date=>{
   const expiresInMs =7*24*60*60*1000;
   return new Date(Date.now()+expiresInMs);
 
+}
+
+export const generatepasswordResetToken = ():string=>
+  randomBytes(32).toString("hex");  
+
+export const getPasswordResetExpiryDate = ():Date=>{
+  const expiresInMs = 1000*60*60; // 1 hour
+  return new Date(Date.now()+expiresInMs);
+}
+
+export const buildPasswordResetUrl = (token:string):string=>{
+
+  const clientUrl = process.env.CLIENT_URL ?? "http://localhost:8333";
+  const resetUrl = new URL("/reset-password",clientUrl);
+  resetUrl.searchParams.set("token",token);
+  return resetUrl.toString();
 }

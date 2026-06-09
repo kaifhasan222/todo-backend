@@ -1,0 +1,2 @@
+-- This migration was already applied in the database.
+-- Restored locally so Prisma migration history matches the database.
