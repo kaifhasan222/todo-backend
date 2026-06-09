@@ -10,5 +10,6 @@ export const todos: Todo[] = [
     priority: "medium",
     tags: [],
     created_at: new Date(),
+    deleted_at: null,
   },
 ];
