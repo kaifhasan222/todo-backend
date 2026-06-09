@@ -23,33 +23,73 @@ import {
 import { Role } from "../generated/prisma/enums";
 import { sendVerificationEmail } from "../utils/mailer";
 
-const findUserByEmail = async (email: string): Promise<User | undefined> => {
-  // const result = await pool.query<User>("SELECT id, name,email, password FROM users WHERE email  = $1",[email.toLowerCase()],);
-  // return result.rows[0];
-  const result = await prisma.users.findUnique({
-    where: {
-      email: email.toLowerCase(),
-    },
-  })
-  return result || undefined;
+const MAIL_DELIVERY_WARNING =
+  "Account created, but we could not send the verification email. Please use resend verification.";
+
+const logPrismaError = (context: string, error: unknown) => {
+  const maybePrismaError = error as { code?: string; message?: string };
+  const isConnectivityError =
+    typeof maybePrismaError?.code === "string" && maybePrismaError.code === "P1001";
+
+  console.error(`[auth] ${context}`, {
+    prismaCode: maybePrismaError?.code,
+    isConnectivityError,
+    message: maybePrismaError?.message,
+    error,
+  });
 };
 
-const createEmailVerificationToken = async (userId: number, email: string) => {
-  await prisma.email_verification_tokens.deleteMany({
-    where: { user_id: userId },
-  });
+const findUserByEmail = async (email: string): Promise<User | undefined> => {
+  try {
+    const result = await prisma.users.findUnique({
+      where: {
+        email: email.toLowerCase(),
+      },
+    });
+    return result || undefined;
+  } catch (error) {
+    logPrismaError("Failed to fetch user by email", error);
+    throw error;
+  }
+};
 
-  const rawToken = generateVerificationToken();
+const createEmailVerificationToken = async (userId: number): Promise<string> => {
+  try {
+    await prisma.email_verification_tokens.deleteMany({
+      where: { user_id: userId },
+    });
 
-  await prisma.email_verification_tokens.create({
-    data: {
-      user_id: userId,
-      token_hash: hashToken(rawToken),
-      expires_at: getEmailVerificationExpiryDate(),
-    },
-  });
+    const rawToken = generateVerificationToken();
 
-  await sendVerificationEmail(email, rawToken);
+    await prisma.email_verification_tokens.create({
+      data: {
+        user_id: userId,
+        token_hash: hashToken(rawToken),
+        expires_at: getEmailVerificationExpiryDate(),
+      },
+    });
+
+    return rawToken;
+  } catch (error) {
+    logPrismaError("Failed to create verification token", error);
+    throw error;
+  }
+};
+
+const deliverVerificationEmail = async (
+  email: string,
+  token: string,
+): Promise<boolean> => {
+  try {
+    await sendVerificationEmail(email, token);
+    return true;
+  } catch (error) {
+    console.error("[auth] Verification email delivery failed", {
+      email,
+      error,
+    });
+    return false;
+  }
 };
 
 const createSessionAndTokens = async (user:PublicUser)=>{
@@ -87,7 +127,16 @@ export const register= async(req:Request,res:Response)=>{
     if(existingUser){
 
       if(!existingUser.is_email_verified){
-        await createEmailVerificationToken(existingUser.id,existingUser.email);
+        const verificationToken = await createEmailVerificationToken(existingUser.id);
+        const emailSent = await deliverVerificationEmail(existingUser.email, verificationToken);
+
+        if (!emailSent) {
+          return res.status(200).json({
+            message: MAIL_DELIVERY_WARNING,
+            code: "VERIFICATION_EMAIL_SEND_FAILED",
+          });
+        }
+
         return res.status(200).json({
           message:"Account already exists but email not verified. A new verification email has been sent."
         });
@@ -108,16 +157,32 @@ export const register= async(req:Request,res:Response)=>{
   // users.push(user);
   // const insertResult = await pool.query<User>(`INSERT INTO users (name, email,password) VALUES ($1, $2, $3) RETURNING id, name, email, password`,[normalizedName, normalizedEmail, hashPassword],);
   // const user = insertResult.rows[0];
-  const user = await prisma.users.create({
-    data:{
-        name:normalizedName,
-        email:normalizedEmail,
-        password:hashPassword,
-        role:Role.USER,
-        is_email_verified:false,
-    }
-  }); 
-  await createEmailVerificationToken(user.id, user.email);
+  let user;
+  try {
+    user = await prisma.users.create({
+      data:{
+          name:normalizedName,
+          email:normalizedEmail,
+          password:hashPassword,
+          role:Role.USER,
+          is_email_verified:false,
+      }
+    });
+  } catch (error) {
+    logPrismaError("Failed to create user during registration", error);
+    throw error;
+  }
+
+  const verificationToken = await createEmailVerificationToken(user.id);
+  const emailSent = await deliverVerificationEmail(user.email, verificationToken);
+
+  if (!emailSent) {
+    return res.status(201).json({
+      message: MAIL_DELIVERY_WARNING,
+      code: "VERIFICATION_EMAIL_SEND_FAILED",
+    });
+  }
+
   return res.status(201).json({
     message:"User registered successfully. Please check your email to verify your account."
   });
@@ -441,7 +506,15 @@ export const resendVerificationEmail = async (req: Request, res: Response) => {
     });
   }
 
-  await createEmailVerificationToken(user.id, user.email);
+  const verificationToken = await createEmailVerificationToken(user.id);
+  const emailSent = await deliverVerificationEmail(user.email, verificationToken);
+
+  if (!emailSent) {
+    return res.status(200).json({
+      message: MAIL_DELIVERY_WARNING,
+      code: "VERIFICATION_EMAIL_SEND_FAILED",
+    });
+  }
 
   return res.json({
     message: "Verification email sent",

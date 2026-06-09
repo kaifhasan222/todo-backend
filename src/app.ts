@@ -1,5 +1,5 @@
 import cors from "cors";
-import express, { Request, Response } from "express";
+import express, { NextFunction, Request, Response } from "express";
 import dotenv from "dotenv";
 import cookieParser from "cookie-parser";
 
@@ -31,6 +31,17 @@ app.get("/health", (_req: Request, res: Response) => {
 app.use("/api/auth", authRoutes);
 app.use("/api/todos", todoRoutes);
 app.use("/api/admin",adminRoutes)
+
+app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  console.error("[app] Unhandled request error", { error });
+
+  const message =
+    error instanceof Error ? error.message : "Internal server error";
+
+  res.status(500).json({
+    message,
+  });
+});
 
 app.listen(PORT, () => {
   console.log(`Server is running on ${PORT}`);
