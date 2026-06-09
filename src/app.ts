@@ -31,6 +31,9 @@ app.use(express.json());
 app.use(cors({
   origin: CLIENT_URL,
   credentials:true,
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"],
+  optionsSuccessStatus: 204,
 }));
 app.use(cookieParser())
 app.use("/api", apiLimiter);
