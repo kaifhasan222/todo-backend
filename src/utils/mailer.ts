@@ -1,22 +1,16 @@
-import dns from "node:dns";
-import nodemailer from "nodemailer";
-import SMTPTransport from "nodemailer/lib/smtp-transport";
 import { buildEmailVerificationUrl } from "./auth";
 
-dns.setDefaultResultOrder("ipv4first");
-
 const requiredMailEnvVars = [
-  "MAIL_HOST",
-  "MAIL_PORT",
-  "MAIL_USER",
-  "MAIL_PASS",
+  "RESEND_API_KEY",
   "MAIL_FROM",
 ] as const;
 
 let mailConfigValidated = false;
-const SMTP_CONNECTION_TIMEOUT_MS = 10000;
-const SMTP_GREETING_TIMEOUT_MS = 10000;
-const SMTP_SOCKET_TIMEOUT_MS = 15000;
+const RESEND_API_URL = "https://api.resend.com/emails";
+const RESEND_TIMEOUT_MS = 10000;
+
+export const isEmailVerificationEnabled = (): boolean =>
+  process.env.EMAIL_VERIFICATION_ENABLED === "true";
 
 const getMailConfig = () => {
   const missingVars = requiredMailEnvVars.filter((envVar) => !process.env[envVar]);
@@ -29,19 +23,13 @@ const getMailConfig = () => {
   }
 
   const mailConfig = {
-    host: process.env.MAIL_HOST as string,
-    port: Number(process.env.MAIL_PORT) || 587,
-    secure: process.env.MAIL_SECURE === "true",
-    user: process.env.MAIL_USER as string,
-    pass: process.env.MAIL_PASS as string,
+    apiKey: process.env.RESEND_API_KEY as string,
     from: process.env.MAIL_FROM as string,
   };
 
   if (!mailConfigValidated) {
-    console.info("[mailer] Mail transport configuration loaded", {
-      host: mailConfig.host,
-      port: mailConfig.port,
-      secure: mailConfig.secure,
+    console.info("[mailer] Resend mail configuration loaded", {
+      provider: "resend",
       from: mailConfig.from,
     });
     mailConfigValidated = true;
@@ -54,28 +42,29 @@ export const sendVerificationEmail = async (
   email: string,
   token: string,
 ): Promise<void> => {
+  if (!isEmailVerificationEnabled()) {
+    console.info("[mailer] Email sending skipped because verification is disabled", {
+      email,
+      verificationUrl: buildEmailVerificationUrl(token, email),
+    });
+    return;
+  }
+
   const mailConfig = getMailConfig();
   const verificationUrl = buildEmailVerificationUrl(token, email);
-  const transportOptions: SMTPTransport.Options = {
-    host: mailConfig.host,
-    port: mailConfig.port,
-    secure: mailConfig.secure,
-    connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
-    greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
-    socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
-    auth: {
-      user: mailConfig.user,
-      pass: mailConfig.pass,
-    },
-  };
-  const transporter = nodemailer.createTransport(transportOptions);
 
   try {
-    await transporter.sendMail({
-      from: mailConfig.from,
-      to: email,
-      subject: "Verify your email",
-      html: `
+    const response = await fetch(RESEND_API_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${mailConfig.apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: mailConfig.from,
+        to: [email],
+        subject: "Verify your email",
+        html: `
         <div style="font-family: Arial, sans-serif; line-height: 1.6;">
           <h2>Verify your email</h2>
           <p>Thanks for signing up.</p>
@@ -87,21 +76,26 @@ export const sendVerificationEmail = async (
             Verify Email
           </a>
           <p style="margin-top:16px;">
-            If the button does not work, use this link:
-          </p>
-          <p>${verificationUrl}</p>
-        </div>
+          If the button does not work, use this link:
+        </p>
+        <p>${verificationUrl}</p>
+      </div>
       `,
+      }),
+      signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
     });
+
+    if (!response.ok) {
+      const errorBody = await response.text();
+      throw new Error(
+        `Resend API error (${response.status}): ${errorBody || "Unknown error"}`,
+      );
+    }
   } catch (error) {
     console.error("[mailer] Failed to send verification email", {
       email,
-      host: mailConfig.host,
-      port: mailConfig.port,
-      secure: mailConfig.secure,
-      connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
-      greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
-      socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
+      provider: "resend",
+      timeoutMs: RESEND_TIMEOUT_MS,
       error,
     });
     throw error;

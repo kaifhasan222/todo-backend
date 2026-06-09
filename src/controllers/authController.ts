@@ -21,7 +21,7 @@ import {
   verifyRefreshToken,
 } from "../utils/auth";
 import { Role } from "../generated/prisma/enums";
-import { sendVerificationEmail } from "../utils/mailer";
+import { isEmailVerificationEnabled, sendVerificationEmail } from "../utils/mailer";
 
 const MAIL_DELIVERY_WARNING =
   "Account created, but we could not send the verification email. Please use resend verification.";
@@ -123,10 +123,31 @@ export const register= async(req:Request,res:Response)=>{
     const normalizedEmail = email.trim().toLowerCase();
     const normalizedName = name.trim();
     const existingUser =  await findUserByEmail(normalizedEmail);
+    const emailVerificationEnabled = isEmailVerificationEnabled();
 
     if(existingUser){
 
       if(!existingUser.is_email_verified){
+        if (!emailVerificationEnabled) {
+          const verifiedUser = await prisma.users.update({
+            where: { id: existingUser.id },
+            data: {
+              is_email_verified: true,
+              email_verified_at: new Date(),
+            },
+          });
+
+          const publicUser = sanitizeUser(verifiedUser);
+          const {accessToken, refreshToken} = await createSessionAndTokens(publicUser);
+          setRefreshTokenCookie(res, refreshToken);
+
+          return res.status(200).json({
+            message: "Account already exists. Email verification is disabled, so you have been signed in.",
+            user: publicUser,
+            accessToken,
+          });
+        }
+
         const verificationToken = await createEmailVerificationToken(existingUser.id);
         const emailSent = await deliverVerificationEmail(existingUser.email, verificationToken);
 
@@ -165,12 +186,25 @@ export const register= async(req:Request,res:Response)=>{
           email:normalizedEmail,
           password:hashPassword,
           role:Role.USER,
-          is_email_verified:false,
+          is_email_verified:!emailVerificationEnabled,
+          email_verified_at: emailVerificationEnabled ? null : new Date(),
       }
     });
   } catch (error) {
     logPrismaError("Failed to create user during registration", error);
     throw error;
+  }
+
+  if (!emailVerificationEnabled) {
+    const publicUser = sanitizeUser(user);
+    const {accessToken, refreshToken} = await createSessionAndTokens(publicUser);
+    setRefreshTokenCookie(res, refreshToken);
+
+    return res.status(201).json({
+      message:"User registered successfully",
+      user: publicUser,
+      accessToken,
+    });
   }
 
   const verificationToken = await createEmailVerificationToken(user.id);
@@ -228,7 +262,7 @@ export const login = async (req:Request,res:Response)=>{
         
     }
 
-    if(!validUser.is_email_verified){
+    if(isEmailVerificationEnabled() && !validUser.is_email_verified){
       return res.status(403).json({
         message:"Please verify your email before logging in.",
         code:"EMAIL_NOT_VERIFIED",
@@ -482,6 +516,12 @@ export const verifyEmail = async (req: Request, res: Response) => {
 };
 
 export const resendVerificationEmail = async (req: Request, res: Response) => {
+  if (!isEmailVerificationEnabled()) {
+    return res.status(400).json({
+      message: "Email verification is currently disabled",
+    });
+  }
+
   const { email } = req.body;
 
   const emailError = validateEmail(email);
